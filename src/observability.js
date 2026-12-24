@@ -1,5 +1,10 @@
-const crypto = require('crypto');
 const client = require('prom-client');
+const {
+  buildOtlpSpan,
+  exportSpansToJaeger,
+  normalizeTraceId,
+  newSpanId,
+} = require('./tracing');
 
 const register = new client.Registry();
 client.collectDefaultMetrics({ register });
@@ -34,21 +39,19 @@ function logJson(level, payload) {
 function observabilityMiddleware(tasksMap) {
   return (req, res, next) => {
     const startNs = process.hrtime.bigint();
-    const incomingTrace = req.headers['x-trace-id'];
-    const traceId =
-      typeof incomingTrace === 'string' && incomingTrace.length > 0
-        ? incomingTrace
-        : crypto.randomBytes(16).toString('hex');
-    const spanId = crypto.randomBytes(8).toString('hex');
+    const startEpochNs = BigInt(Date.now()) * 1000000n;
+    const traceId = normalizeTraceId(req.headers['x-trace-id']);
+    const spanId = newSpanId();
 
     req.traceId = traceId;
     req.spanId = spanId;
     res.setHeader('X-Trace-Id', traceId);
-    res.setHeader('traceparent', `00-${traceId.slice(0, 32).padEnd(32, '0')}-${spanId}-01`);
+    res.setHeader('traceparent', `00-${traceId}-${spanId}-01`);
     res.setHeader('Cache-Control', 'no-store');
 
     res.on('finish', () => {
-      const durationSec = Number(process.hrtime.bigint() - startNs) / 1e9;
+      const elapsedNs = process.hrtime.bigint() - startNs;
+      const durationSec = Number(elapsedNs) / 1e9;
       const route = req.route && req.route.path ? req.route.path : req.path;
       const status = String(res.statusCode);
 
@@ -67,6 +70,51 @@ function observabilityMiddleware(tasksMap) {
           statusCode: res.statusCode,
           durationMs: Math.round(durationSec * 1000 * 100) / 100,
         });
+
+        // Export OTLP spans to Jaeger (skip probe noise)
+        if (req.path !== '/health' && req.path !== '/ready') {
+          const endEpochNs = startEpochNs + elapsedNs;
+          const isError = res.statusCode >= 500;
+          const spans = [
+            buildOtlpSpan({
+              traceId,
+              spanId,
+              name: `${req.method} ${route}`,
+              kind: 2, // SERVER
+              startTimeUnixNano: startEpochNs,
+              endTimeUnixNano: endEpochNs,
+              statusCode: isError ? 2 : 1,
+              attributes: {
+                'http.method': req.method,
+                'http.route': route,
+                'http.target': req.originalUrl,
+                'http.status_code': res.statusCode,
+              },
+            }),
+          ];
+
+          if (route.startsWith('/api/tasks')) {
+            const childStart = startEpochNs + elapsedNs / 4n;
+            const childEnd = startEpochNs + (elapsedNs * 3n) / 4n;
+            spans.push(
+              buildOtlpSpan({
+                traceId,
+                spanId: newSpanId(),
+                parentSpanId: spanId,
+                name: 'tasks.store',
+                kind: 1, // INTERNAL
+                startTimeUnixNano: childStart,
+                endTimeUnixNano: childEnd,
+                attributes: {
+                  'store.type': 'in-memory-map',
+                  'store.size': tasksMap.size,
+                },
+              }),
+            );
+          }
+
+          exportSpansToJaeger(spans);
+        }
       }
     });
 

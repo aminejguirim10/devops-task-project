@@ -8,12 +8,25 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+    depends_on:
+      - jaeger
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 3s
       retries: 3
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: devops-jaeger
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    restart: unless-stopped
 
   prometheus:
     image: prom/prometheus:v2.54.1

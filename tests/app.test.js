@@ -89,4 +89,20 @@ describe('Task Management REST API', () => {
     expect(res.headers['x-trace-id']).toBe(customTrace);
     expect(res.headers.traceparent).toMatch(new RegExp(`^00-${customTrace}-[0-9a-f]{16}-01$`));
   });
+
+  test('Tracing helper builds valid OTLP/HTTP payload for Jaeger', () => {
+    const { buildOtlpSpan, buildOtlpPayload } = require('../src/tracing');
+    const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+    const span = buildOtlpSpan({
+      traceId,
+      spanId: '00f067aa0ba902b7',
+      name: 'GET /api/tasks',
+      startTimeUnixNano: 1000000n,
+      endTimeUnixNano: 2000000n,
+      attributes: { 'http.status_code': 200 },
+    });
+    const payload = buildOtlpPayload([span]);
+    expect(payload.resourceSpans[0].resource.attributes[0].value.stringValue).toBe('devops-task-api');
+    expect(payload.resourceSpans[0].scopeSpans[0].spans[0].traceId).toBe(traceId);
+  });
 });
