@@ -74,4 +74,19 @@ describe('Task Management REST API', () => {
     expect(res.statusCode).toBe(404);
     expect(res.body.error).toBe('Route not found');
   });
+
+  test('GET /metrics exposes Prometheus metrics', async () => {
+    const res = await request(app).get('/metrics');
+    expect(res.statusCode).toBe(200);
+    expect(res.text).toContain('http_requests_total');
+    expect(res.text).toContain('http_request_duration_seconds');
+    expect(res.text).toContain('tasks_total');
+  });
+
+  test('Responses propagate X-Trace-Id and traceparent headers', async () => {
+    const customTrace = '4bf92f3577b34da6a3ce929d0e0e4736';
+    const res = await request(app).get('/health').set('X-Trace-Id', customTrace);
+    expect(res.headers['x-trace-id']).toBe(customTrace);
+    expect(res.headers.traceparent).toMatch(new RegExp(`^00-${customTrace}-[0-9a-f]{16}-01$`));
+  });
 });
