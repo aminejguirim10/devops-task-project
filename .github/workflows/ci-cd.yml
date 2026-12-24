@@ -86,12 +86,21 @@ jobs:
         run: docker build -t devops-task-api:scan .
 
       - name: Run Trivy image vulnerability scan
-        uses: aquasecurity/trivy-action@0.28.0
+        run: |
+          mkdir -p reports
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "${{ github.workspace }}/reports:/reports" \
+            ghcr.io/aquasecurity/trivy:latest image \
+            --format table --severity HIGH,CRITICAL --exit-code 0 \
+            --output /reports/trivy-report.txt devops-task-api:scan
+          cat reports/trivy-report.txt
+
+      - name: Upload Trivy report
+        uses: actions/upload-artifact@v4
         with:
-          image-ref: devops-task-api:scan
-          format: table
-          severity: HIGH,CRITICAL
-          exit-code: '0'
+          name: trivy-container-report
+          path: reports/trivy-report.txt
 
       - name: Start API container for DAST
         run: |
