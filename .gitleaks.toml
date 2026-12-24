@@ -1,0 +1,12 @@
+title = "devops-task-project Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore generated artifacts, dependency lockfiles, and non-secret fixtures"
+paths = [
+  '''package-lock\.json$''',
+  '''^coverage/''',
+  '''^reports/''',
+]
