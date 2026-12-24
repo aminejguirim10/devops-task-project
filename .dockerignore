@@ -1,0 +1,12 @@
+node_modules
+coverage
+.git
+.github
+tests
+k8s
+docs
+monitoring
+*.md
+.env
+reports
+zap_report.*
