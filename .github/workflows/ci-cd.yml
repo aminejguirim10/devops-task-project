@@ -43,11 +43,13 @@ jobs:
           path: coverage/
 
   sast:
-    name: SAST Security Scan (npm audit + Semgrep)
+    name: SAST Security Scan (npm audit + Semgrep + Gitleaks)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -57,6 +59,22 @@ jobs:
 
       - name: Run npm audit (production dependencies)
         run: npm audit --omit=dev --audit-level=high
+
+      - name: Run Gitleaks secret detection scan
+        run: |
+          mkdir -p reports
+          chmod 777 reports
+          docker run --rm -v "${{ github.workspace }}:/repo" zricethezav/gitleaks:latest \
+            detect --source /repo --config /repo/.gitleaks.toml \
+            --report-format json --report-path /repo/reports/gitleaks-report.json \
+            --redact --verbose
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sast-gitleaks-report
+          path: reports/gitleaks-report.json
 
       - name: Run Semgrep SAST scan
         run: |
