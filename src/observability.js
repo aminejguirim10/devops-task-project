@@ -45,6 +45,7 @@ function observabilityMiddleware(tasksMap) {
     req.spanId = spanId;
     res.setHeader('X-Trace-Id', traceId);
     res.setHeader('traceparent', `00-${traceId.slice(0, 32).padEnd(32, '0')}-${spanId}-01`);
+    res.setHeader('Cache-Control', 'no-store');
 
     res.on('finish', () => {
       const durationSec = Number(process.hrtime.bigint() - startNs) / 1e9;
