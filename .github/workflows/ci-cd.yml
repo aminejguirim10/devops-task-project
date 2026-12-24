@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  security-events: write
+
 jobs:
   test:
     name: Build & Test
@@ -38,9 +42,88 @@ jobs:
           name: test-coverage
           path: coverage/
 
-  build-and-push:
-    name: Docker Build & Push
-    needs: test
+  sast:
+    name: SAST Security Scan (npm audit + Semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Run npm audit (production dependencies)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run Semgrep SAST scan
+        run: |
+          mkdir -p reports
+          docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep \
+            semgrep scan --config p/javascript --config p/owasp-top-ten \
+            --json --output /src/reports/semgrep-report.json /src/src || true
+
+      - name: Upload SAST report
+        uses: actions/upload-artifact@v4
+        with:
+          name: sast-semgrep-report
+          path: reports/semgrep-report.json
+
+  container-and-dast:
+    name: Docker Build, Trivy Scan & DAST (OWASP ZAP)
+    needs: [test, sast]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local Docker image for scanning
+        run: docker build -t devops-task-api:scan .
+
+      - name: Run Trivy image vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: devops-task-api:scan
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: '0'
+
+      - name: Start API container for DAST
+        run: |
+          docker run -d --name task-api-dast -p 3000:3000 devops-task-api:scan
+          for i in $(seq 1 15); do
+            if curl -sf http://127.0.0.1:3000/health; then echo " API ready"; break; fi
+            sleep 1
+          done
+
+      - name: Run OWASP ZAP Baseline DAST scan
+        run: |
+          mkdir -p reports
+          docker run --rm --network host \
+            -v "${{ github.workspace }}/reports:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://127.0.0.1:3000 -r zap-report.html -J zap-report.json -I
+
+      - name: Stop DAST container
+        if: always()
+        run: docker rm -f task-api-dast || true
+
+      - name: Upload DAST reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dast-zap-reports
+          path: reports/zap-report.*
+
+  publish:
+    name: Push Image to Docker Hub
+    needs: container-and-dast
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -50,7 +133,6 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to Docker Hub
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
@@ -60,7 +142,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          push: true
           tags: |
             ${{ secrets.DOCKER_USERNAME }}/devops-task-api:latest
             ${{ secrets.DOCKER_USERNAME }}/devops-task-api:${{ github.sha }}
