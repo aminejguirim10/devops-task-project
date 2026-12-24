@@ -1,0 +1,56 @@
+{
+  "title": "DevOps Task API Observability",
+  "uid": "devops-task-api-obs",
+  "tags": ["devops", "nodejs", "express"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Total HTTP Requests Rate (req/s)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "sum by (route, status_code) (rate(http_requests_total[1m]))", "legendFormat": "{{route}} ({{status_code}})" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Request Latency p95 (seconds)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))", "legendFormat": "p95 latency" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Current Tasks in Memory",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "tasks_total", "legendFormat": "Tasks" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Total HTTP Requests",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 },
+      "targets": [
+        { "expr": "sum(http_requests_total)", "legendFormat": "Requests" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Process Resident Memory (MB)",
+      "type": "timeseries",
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 },
+      "targets": [
+        { "expr": "process_resident_memory_bytes / 1024 / 1024", "legendFormat": "RSS MB" }
+      ]
+    }
+  ]
+}

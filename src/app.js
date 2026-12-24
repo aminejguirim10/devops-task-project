@@ -1,5 +1,6 @@
 const express = require('express');
 const helmet = require('helmet');
+const { observabilityMiddleware, metricsHandler, logJson } = require('./observability');
 
 const app = express();
 app.use(helmet());
@@ -7,6 +8,8 @@ app.use(express.json());
 
 const tasks = new Map();
 let nextId = 1;
+
+app.use(observabilityMiddleware(tasks));
 
 // Seed two sample tasks for immediate demo usability
 tasks.set(nextId, { id: nextId++, title: 'Containerize API with Docker', completed: true });
@@ -17,9 +20,11 @@ app.get('/', (req, res) => {
     service: 'devops-task-api',
     version: '1.0.0',
     status: 'running',
-    endpoints: ['/health', '/ready', '/api/tasks'],
+    endpoints: ['/health', '/ready', '/metrics', '/api/tasks'],
   });
 });
+
+app.get('/metrics', metricsHandler);
 
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok', uptime: process.uptime() });
@@ -91,6 +96,7 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, _next) => {
+  logJson('error', { msg: 'unhandled_error', traceId: req.traceId, error: err.message });
   if (err && err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON payload' });
   }
