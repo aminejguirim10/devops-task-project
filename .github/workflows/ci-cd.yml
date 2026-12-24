@@ -10,6 +10,10 @@ permissions:
   contents: read
   security-events: write
 
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Build & Test
@@ -103,9 +107,10 @@ jobs:
       - name: Build local Docker image for scanning
         run: docker build -t devops-task-api:scan .
 
-      - name: Run Trivy image vulnerability scan
+      - name: Run Trivy image vulnerability scan (report)
         run: |
           mkdir -p reports
+          chmod 777 reports
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "${{ github.workspace }}/reports:/reports" \
@@ -114,11 +119,32 @@ jobs:
             --output /reports/trivy-report.txt devops-task-api:scan
           cat reports/trivy-report.txt
 
+      - name: Generate CycloneDX SBOM with Trivy
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "${{ github.workspace }}/reports:/reports" \
+            ghcr.io/aquasecurity/trivy:latest image \
+            --format cyclonedx --output /reports/sbom.cdx.json devops-task-api:scan
+
+      - name: Enforce Trivy security gate (fixable CRITICAL CVEs)
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            ghcr.io/aquasecurity/trivy:latest image \
+            --ignore-unfixed --severity CRITICAL --exit-code 1 devops-task-api:scan
+
       - name: Upload Trivy report
         uses: actions/upload-artifact@v4
         with:
           name: trivy-container-report
           path: reports/trivy-report.txt
+
+      - name: Upload CycloneDX SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: reports/sbom.cdx.json
 
       - name: Start API container for DAST
         run: |
@@ -148,9 +174,46 @@ jobs:
           name: dast-zap-reports
           path: reports/zap-report.*
 
+  k8s-deploy-test:
+    name: Kubernetes Deploy & Smoke Test (kind)
+    needs: container-and-dast
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build image for kind cluster
+        run: docker build -t aminejguirim10/devops-task-api:latest .
+
+      - name: Create ephemeral kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: devops-ci
+          wait: 60s
+
+      - name: Load image into kind
+        run: kind load docker-image aminejguirim10/devops-task-api:latest --name devops-ci
+
+      - name: Deploy Kubernetes manifests
+        run: |
+          kubectl apply -f k8s/namespace.yaml
+          kubectl apply -f k8s/
+          kubectl rollout status deployment/task-api -n devops-task --timeout=120s
+          kubectl get all -n devops-task
+
+      - name: Smoke-test deployed API inside Kubernetes
+        run: |
+          kubectl run ci-smoke --rm -i --restart=Never -n devops-task --image=curlimages/curl:8.10.1 -- sh -c \
+            "set -e; \
+             curl -sf http://task-api-service:3000/health; echo ''; \
+             curl -sf http://task-api-service:3000/ready; echo ''; \
+             curl -sf http://task-api-service:3000/api/tasks; echo ''; \
+             curl -sf http://task-api-service:3000/metrics | grep -q http_requests_total && echo 'metrics OK'"
+          kubectl logs -n devops-task -l app=devops-task-api --tail=5
+
   publish:
     name: Push Image to Docker Hub
-    needs: container-and-dast
+    needs: k8s-deploy-test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
