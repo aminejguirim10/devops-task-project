@@ -263,5 +263,6 @@ Every workflow run uploads **6 downloadable artifacts** directly under the **Act
 
 ## Documentation
 
-- [Final Report (1–2 pages)](docs/FINAL_REPORT.md)
-- [Presentation Outline (~10 min) & Q&A](docs/PRESENTATION.md)
+- [Final Report (PDF, 2 pages)](docs/rapport.pdf)
+- [Presentation Slides (PPTX)](docs/presentation.pptx)
+- [Evidence Screenshots](docs/screenshots/)
